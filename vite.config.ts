@@ -36,7 +36,10 @@ export default defineConfig(() => {
         transformIndexHtml(html: string): string {
           if (!publicOrigin) return html;
           return html
-            .replace(/content="\/og-cover\.jpg"/g, `content="${publicOrigin}/og-cover.jpg"`)
+            .replace(
+              /content="(\/assets\/aistudio\/logo_hitam_albirru_2bb7d91c\.jpeg|\/og-cover\.jpg)"/g,
+              `content="${publicOrigin}$1"`
+            )
             .replace(/<meta property="og:url" content="[^"]*" \/>/g, `<meta property="og:url" content="${publicOrigin}/" />`);
         },
       },

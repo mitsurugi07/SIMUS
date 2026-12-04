@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+const DEFAULT_LOGO_URL = '/assets/aistudio/logo_hitam_albirru_2bb7d91c.jpeg';
 
 interface LogoPondokProps {
   logoUrl?: string;
@@ -12,15 +14,23 @@ export function LogoPondok({
   alt = 'Logo Pondok Pesantren',
 }: LogoPondokProps) {
   const [failed, setFailed] = useState(false);
+  const effectiveUrl = String(logoUrl || '').trim() || DEFAULT_LOGO_URL;
+  const isDefaultLogo = effectiveUrl === DEFAULT_LOGO_URL;
 
-  if (logoUrl && !failed) {
+  useEffect(() => {
+    setFailed(false);
+  }, [effectiveUrl]);
+
+  if (effectiveUrl && !failed) {
     return (
       <img
-        src={logoUrl}
+        src={effectiveUrl}
         alt={alt}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className={`${sizeClass} rounded-lg object-cover border border-slate-200 bg-white shrink-0`}
+        className={`${sizeClass} ${
+          isDefaultLogo ? 'rounded-full bg-slate-950' : 'rounded-lg bg-white'
+        } object-cover border border-slate-200/80 shrink-0`}
       />
     );
   }
