@@ -19,6 +19,8 @@ export function usePermissions() {
     canApprovePencairan: hasRole('SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA'),
     canCompletePencairan: hasRole('SUPER_ADMIN', 'ADMIN_KEUANGAN', 'PETUGAS_KASIR'),
     canAdjustSaldo: hasRole('SUPER_ADMIN', 'BENDAHARA'),
+    canDeleteTransaksi: hasRole('SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA'),
+    canResetData: hasRole('SUPER_ADMIN'),
     canAccessLaporan: hasRole('SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA', 'PENGAWAS', 'SANTRI'),
     canAccessFullReports: hasRole('SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA', 'PENGAWAS'),
     canAccessAudit: hasRole('SUPER_ADMIN', 'PENGAWAS', 'BENDAHARA'),

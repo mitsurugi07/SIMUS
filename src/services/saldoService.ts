@@ -31,4 +31,26 @@ export const saldoService = {
     alasan: string;
     tanggal?: string;
   }) => callApi('createKoreksiSaldo', payload),
+
+  resetSaldoSantri: (santri_id: string, alasan?: string) =>
+    callApi<{
+      santri_id: string;
+      deleted_transaksi: number;
+      deleted_mutasi: number;
+      deleted_pengajuan: number;
+    }>('resetSaldoSantri', { santri_id, alasan }),
+
+  resetDataKeuangan: (payload: {
+    mode: 'PERIODE' | 'KEUANGAN_SAJA' | 'TOTAL_MULAI_AWAL';
+    bulan?: string;
+    confirm_text: string;
+  }) =>
+    callApi<{
+      mode: string;
+      bulan?: string;
+      deleted_santri?: number;
+      deleted_transaksi: number;
+      deleted_mutasi: number;
+      deleted_pengajuan: number;
+    }>('resetDataKeuangan', payload),
 };

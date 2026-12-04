@@ -37,7 +37,7 @@ export default defineConfig(() => {
           if (!publicOrigin) return html;
           return html
             .replace(
-              /content="(\/assets\/aistudio\/logo_hitam_albirru_2bb7d91c\.jpeg|\/og-cover\.jpg)"/g,
+              /content="(\/logo_hitam_albirru_2bb7d91c\.jpeg|\/og-cover\.jpg)"/g,
               `content="${publicOrigin}$1"`
             )
             .replace(/<meta property="og:url" content="[^"]*" \/>/g, `<meta property="og:url" content="${publicOrigin}/" />`);

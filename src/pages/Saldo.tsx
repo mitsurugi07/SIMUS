@@ -1,12 +1,16 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { Wallet, ArrowDownLeft, ArrowUpRight, SlidersHorizontal, Search, X } from 'lucide-react';
+import { Wallet, ArrowDownLeft, ArrowUpRight, SlidersHorizontal, Search, X, RotateCcw, Trash2 } from 'lucide-react';
 import { saldoService, SaldoOverview } from '../services/saldoService';
+import { santriService } from '../services/santriService';
 import { MutasiSaldo, Santri } from '../types';
 import { formatDateTimeID, formatIDR } from '../utils/format';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotification } from '../contexts/NotificationContext';
 import { StatCard } from '../components/dashboard/StatCard';
 import { DataTable, ColumnDef } from '../components/tables/DataTable';
+import { StatusLabel } from '../components/ui/StatusLabel';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { ResetDataModal } from '../components/saldo/ResetDataModal';
 import { EmptyState, ErrorState, TableSkeleton } from '../components/ui/StateViews';
 
 export default function Saldo() {
@@ -27,6 +31,14 @@ export default function Saldo() {
   const [koreksiNominal, setKoreksiNominal] = useState('');
   const [koreksiAlasan, setKoreksiAlasan] = useState('');
   const [koreksiLoading, setKoreksiLoading] = useState(false);
+
+  // Reset single santri or delete inactive santri
+  const [confirmTarget, setConfirmTarget] = useState<{
+    type: 'reset_santri' | 'delete_santri';
+    santri: Santri;
+  } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -80,6 +92,37 @@ export default function Saldo() {
     }
   };
 
+  const handleConfirmSingleAction = async (reason?: string) => {
+    if (!confirmTarget) return;
+    setConfirmLoading(true);
+    try {
+      if (confirmTarget.type === 'reset_santri') {
+        const res = await saldoService.resetSaldoSantri(confirmTarget.santri.santri_id, reason);
+        notify(
+          'Saldo Direset ke Rp 0',
+          `Saldo ${confirmTarget.santri.nama} kembali Rp 0 (${res.deleted_transaksi} transaksi dihapus).`,
+          'success'
+        );
+      } else {
+        await santriService.remove(confirmTarget.santri.santri_id, true);
+        notify(
+          'Santri & Saldo Dihapus',
+          `Data ${confirmTarget.santri.nama} beserta saldonya telah dihapus permanen.`,
+          'success'
+        );
+      }
+      if (selectedSantriId === confirmTarget.santri.santri_id) {
+        setSelectedSantriId('');
+      }
+      setConfirmTarget(null);
+      await loadData();
+    } catch (err: any) {
+      notify('Gagal Memproses', err.message, 'error');
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
   const santriColumns: ColumnDef<Santri>[] = [
     {
       key: 'nis',
@@ -125,6 +168,11 @@ export default function Saldo() {
       ),
     },
     {
+      key: 'status',
+      header: 'Status',
+      render: (s) => <StatusLabel status={s.status} />,
+    },
+    {
       key: 'saldo',
       header: 'Saldo Akhir',
       align: 'right',
@@ -136,6 +184,47 @@ export default function Saldo() {
         </span>
       ),
     },
+    ...(perms.canAdjustSaldo && !perms.isSantri
+      ? [
+          {
+            key: 'aksi',
+            header: 'Aksi',
+            align: 'right' as const,
+            render: (s: Santri) => {
+              const hasBalance = (s.total_masuk || 0) > 0 || (s.total_keluar || 0) > 0 || s.saldo_terakhir !== 0;
+              return (
+                <div
+                  className="inline-flex items-center gap-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {hasBalance && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTarget({ type: 'reset_santri', santri: s })}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 whitespace-nowrap"
+                      title="Reset saldo & riwayat santri ini ke Rp 0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Rp 0</span>
+                    </button>
+                  )}
+                  {s.status === 'Nonaktif' && perms.canManageSantri && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTarget({ type: 'delete_santri', santri: s })}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 whitespace-nowrap"
+                      title="Hapus santri nonaktif beserta saldonya"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   const mutasiColumns: ColumnDef<MutasiSaldo>[] = [
@@ -211,19 +300,31 @@ export default function Saldo() {
             Saldo dihitung otomatis berdasarkan rumus: Saldo Awal + Total Pemasukan - Total Pengeluaran.
           </p>
         </div>
-        {perms.canAdjustSaldo && (
-          <button
-            type="button"
-            onClick={() => {
-              setKoreksiSantri(overview?.items[0]?.santri_id || '');
-              setKoreksiOpen(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 self-start sm:self-auto"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span>Transaksi Koreksi Saldo</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {perms.canResetData && (
+            <button
+              type="button"
+              onClick={() => setResetModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Mulai dari Awal / Reset</span>
+            </button>
+          )}
+          {perms.canAdjustSaldo && (
+            <button
+              type="button"
+              onClick={() => {
+                setKoreksiSantri(overview?.items[0]?.santri_id || '');
+                setKoreksiOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Transaksi Koreksi Saldo</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {overview && (
@@ -404,6 +505,34 @@ export default function Saldo() {
           </form>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmTarget)}
+        title={
+          confirmTarget?.type === 'delete_santri'
+            ? 'Hapus Santri Nonaktif & Saldonya'
+            : 'Reset Saldo Santri ke Rp 0'
+        }
+        message={
+          confirmTarget?.type === 'delete_santri' && confirmTarget.santri
+            ? `Hapus permanen santri nonaktif ${confirmTarget.santri.nama} beserta saldo akhir ${formatIDR(confirmTarget.santri.saldo_terakhir)} dan semua riwayat transaksinya?`
+            : `Kosongkan seluruh riwayat transaksi & mutasi saldo milik ${confirmTarget?.santri.nama || ''} sehingga saldo kembali Rp 0?`
+        }
+        confirmLabel={confirmTarget?.type === 'delete_santri' ? 'Hapus Permanen' : 'Reset ke Rp 0'}
+        variant="danger"
+        requireReason={confirmTarget?.type === 'reset_santri'}
+        reasonLabel="Alasan Reset Saldo"
+        loading={confirmLoading}
+        onConfirm={handleConfirmSingleAction}
+        onCancel={() => setConfirmTarget(null)}
+      />
+
+      <ResetDataModal
+        open={resetModalOpen}
+        initialMode="KEUANGAN_SAJA"
+        onClose={() => setResetModalOpen(false)}
+        onCompleted={loadData}
+      />
     </div>
   );
 }

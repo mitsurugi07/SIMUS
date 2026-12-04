@@ -17,6 +17,9 @@ export const santriService = {
   deactivate: (santri_id: string) =>
     callApi<Santri>('deactivateSantri', { santri_id }),
 
-  remove: (santri_id: string) =>
-    callApi<{ deleted: boolean; santri_id: string }>('deleteSantri', { santri_id }),
+  remove: (santri_id: string, force = false) =>
+    callApi<{ deleted: boolean; santri_id: string; force?: boolean }>('deleteSantri', { santri_id, force }),
+
+  cleanupNonaktif: () =>
+    callApi<{ deleted_santri: number; deleted_transaksi: number; deleted_mutasi: number }>('cleanupNonaktifSantri'),
 };

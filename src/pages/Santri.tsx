@@ -30,8 +30,8 @@ export default function Santri() {
   const [kartuSantri, setKartuSantri] = useState<SantriType | null>(null);
 
   const [confirmAction, setConfirmAction] = useState<{
-    type: 'deactivate' | 'delete';
-    santri: SantriType;
+    type: 'deactivate' | 'delete' | 'cleanup_nonaktif';
+    santri?: SantriType;
   } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -91,16 +91,32 @@ export default function Santri() {
     setModalOpen(true);
   };
 
+  const nonaktifCount = useMemo(
+    () => items.filter((s) => s.status === 'Nonaktif').length,
+    [items]
+  );
+
   const handleConfirm = async () => {
     if (!confirmAction) return;
     setActionLoading(true);
     try {
-      if (confirmAction.type === 'deactivate') {
+      if (confirmAction.type === 'cleanup_nonaktif') {
+        const res = await santriService.cleanupNonaktif();
+        notify(
+          'Santri Nonaktif Dihapus',
+          `${res.deleted_santri} santri nonaktif dan ${res.deleted_transaksi} transaksi berhasil dihapus.`,
+          'success'
+        );
+      } else if (confirmAction.type === 'deactivate' && confirmAction.santri) {
         await santriService.deactivate(confirmAction.santri.santri_id);
         notify('Santri Dinonaktifkan', `${confirmAction.santri.nama} kini berstatus Nonaktif.`, 'info');
-      } else {
-        await santriService.remove(confirmAction.santri.santri_id);
-        notify('Santri Dihapus', `Data ${confirmAction.santri.nama} berhasil dihapus.`, 'success');
+      } else if (confirmAction.santri) {
+        const hasHistory =
+          (confirmAction.santri.total_masuk || 0) > 0 ||
+          (confirmAction.santri.total_keluar || 0) > 0 ||
+          confirmAction.santri.saldo_terakhir !== 0;
+        await santriService.remove(confirmAction.santri.santri_id, hasHistory);
+        notify('Santri Dihapus', `Data ${confirmAction.santri.nama} beserta saldo & riwayatnya berhasil dihapus.`, 'success');
       }
       setConfirmAction(null);
       await loadData();
@@ -218,7 +234,7 @@ export default function Santri() {
                 type="button"
                 onClick={() => setConfirmAction({ type: 'delete', santri: s })}
                 className="p-1.5 rounded-md text-slate-600 hover:text-red-700 hover:bg-red-50"
-                title="Hapus santri (hanya jika belum ada transaksi)"
+                title="Hapus santri beserta saldo & riwayat transaksinya"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -240,14 +256,26 @@ export default function Santri() {
             </p>
           </div>
           {perms.canManageSantri && (
-            <button
-              type="button"
-              onClick={openCreate}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors self-start sm:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Santri</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {nonaktifCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction({ type: 'cleanup_nonaktif' })}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Hapus {nonaktifCount} Santri Nonaktif</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCreate}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah Santri</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -330,16 +358,26 @@ export default function Santri() {
       <ConfirmModal
         open={Boolean(confirmAction)}
         title={
-          confirmAction?.type === 'delete'
-            ? 'Hapus Data Santri'
-            : 'Nonaktifkan Santri'
+          confirmAction?.type === 'cleanup_nonaktif'
+            ? `Hapus ${nonaktifCount} Santri Nonaktif`
+            : confirmAction?.type === 'delete'
+              ? 'Hapus Permanen Data Santri'
+              : 'Nonaktifkan Santri'
         }
         message={
-          confirmAction?.type === 'delete'
-            ? `Hapus permanen data santri ${confirmAction?.santri.nama}? Penghapusan hanya diizinkan jika santri belum memiliki riwayat transaksi.`
-            : `Ubah status santri ${confirmAction?.santri.nama} menjadi Nonaktif? Santri nonaktif tidak dapat melakukan transaksi baru.`
+          confirmAction?.type === 'cleanup_nonaktif'
+            ? `Semua santri berstatus Nonaktif (${nonaktifCount} santri) beserta seluruh sisa saldo dan riwayat transaksinya akan dihapus permanen.`
+            : confirmAction?.type === 'delete' && confirmAction.santri
+              ? `Hapus permanen data santri ${confirmAction.santri.nama} (${confirmAction.santri.status})? Seluruh saldo (${formatIDR(confirmAction.santri.saldo_terakhir)}) dan riwayat transaksinya juga akan ikut terhapus.`
+              : `Ubah status santri ${confirmAction?.santri?.nama || ''} menjadi Nonaktif? Santri nonaktif tidak dapat melakukan transaksi baru.`
         }
-        confirmLabel={confirmAction?.type === 'delete' ? 'Hapus Permanen' : 'Nonaktifkan'}
+        confirmLabel={
+          confirmAction?.type === 'cleanup_nonaktif'
+            ? 'Hapus Semua Nonaktif'
+            : confirmAction?.type === 'delete'
+              ? 'Hapus Permanen'
+              : 'Nonaktifkan'
+        }
         variant="danger"
         loading={actionLoading}
         onConfirm={handleConfirm}

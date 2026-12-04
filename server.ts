@@ -644,6 +644,25 @@ function appendMutasi(db: DbState, params: { transaction_id: string; santri_id: 
   return mut;
 }
 
+function recalculateMutasiForSantri(db: DbState, santriIds: string[]): void {
+  const idSet = new Set(santriIds);
+  for (const sid of idSet) {
+    const list = db.MUTASI_SALDO.filter((m) => m.santri_id === sid).sort((a, b) =>
+      String(a.tanggal).localeCompare(String(b.tanggal))
+    );
+    let running = 0;
+    for (const m of list) {
+      running = running + Number(m.saldo_masuk || 0) - Number(m.saldo_keluar || 0);
+      if (running < 0) {
+        throw new Error(
+          'Operasi ditolak: saldo santri akan menjadi negatif pada riwayat mutasi. Hapus transaksi pencairan terkait terlebih dahulu.'
+        );
+      }
+      m.saldo_akhir = running;
+    }
+  }
+}
+
 function getSantriEnriched(db: DbState, user: any, filters: any = {}): any[] {
   let list = db.SANTRI.slice();
   if (user.role === 'SANTRI') {
@@ -946,15 +965,76 @@ function handleGasAction(action: string, payload: any, ip: string): any {
 
     case 'deleteSantri': {
       requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN']);
-      const hasTx = db.TRANSAKSI.some((t) => t.santri_id === payload.santri_id) ||
-        db.PENGAJUAN_PENCAIRAN.some((r) => r.santri_id === payload.santri_id);
-      if (hasTx) throw new Error('Santri yang memiliki riwayat transaksi tidak dapat dihapus.');
-      const idx = db.SANTRI.findIndex((s) => s.santri_id === payload.santri_id);
+      const santriId = String(payload.santri_id || '');
+      const force = payload.force === true || payload.force === 'true';
+      const idx = db.SANTRI.findIndex((s) => s.santri_id === santriId);
       if (idx === -1) throw new Error('Santri tidak ditemukan.');
+
+      const hasTx =
+        db.TRANSAKSI.some((t) => t.santri_id === santriId) ||
+        db.PENGAJUAN_PENCAIRAN.some((r) => r.santri_id === santriId) ||
+        db.MUTASI_SALDO.some((m) => m.santri_id === santriId);
+      if (!force && hasTx) {
+        throw new Error(
+          'Santri ini memiliki riwayat transaksi atau saldo. Konfirmasi penghapusan paksa untuk menghapus santri beserta seluruh saldo dan riwayat transaksinya.'
+        );
+      }
+
+      if (force) {
+        db.TRANSAKSI = db.TRANSAKSI.filter((t) => t.santri_id !== santriId);
+        db.MUTASI_SALDO = db.MUTASI_SALDO.filter((m) => m.santri_id !== santriId);
+        db.PENGAJUAN_PENCAIRAN = db.PENGAJUAN_PENCAIRAN.filter((r) => r.santri_id !== santriId);
+        for (const u of db.USERS) {
+          if (u.santri_id === santriId) {
+            u.santri_id = '';
+            u.status = 'Nonaktif';
+          }
+        }
+      }
+
       const [removed] = db.SANTRI.splice(idx, 1);
-      logAktivitas(db, user.user_id, 'HAPUS_SANTRI', 'SANTRI', `Menghapus santri ${removed.nama}`, ip);
+      logAktivitas(
+        db,
+        user.user_id,
+        force ? 'HAPUS_SANTRI_PAKSA' : 'HAPUS_SANTRI',
+        'SANTRI',
+        `Menghapus santri ${removed.nama}${force ? ' beserta seluruh saldo & riwayat transaksinya' : ''}`,
+        ip
+      );
       saveDb(db);
-      return { deleted: true, santri_id: removed.santri_id };
+      return { deleted: true, santri_id: removed.santri_id, force };
+    }
+
+    case 'cleanupNonaktifSantri': {
+      requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN']);
+      const nonaktifIds = new Set(db.SANTRI.filter((s) => s.status === 'Nonaktif').map((s) => s.santri_id));
+      if (nonaktifIds.size === 0) {
+        return { deleted_santri: 0, deleted_transaksi: 0, deleted_mutasi: 0 };
+      }
+      const prevTx = db.TRANSAKSI.length;
+      const prevMut = db.MUTASI_SALDO.length;
+      db.TRANSAKSI = db.TRANSAKSI.filter((t) => !nonaktifIds.has(t.santri_id));
+      db.MUTASI_SALDO = db.MUTASI_SALDO.filter((m) => !nonaktifIds.has(m.santri_id));
+      db.PENGAJUAN_PENCAIRAN = db.PENGAJUAN_PENCAIRAN.filter((r) => !nonaktifIds.has(r.santri_id));
+      for (const u of db.USERS) {
+        if (u.santri_id && nonaktifIds.has(u.santri_id)) {
+          u.santri_id = '';
+          u.status = 'Nonaktif';
+        }
+      }
+      db.SANTRI = db.SANTRI.filter((s) => !nonaktifIds.has(s.santri_id));
+      const deletedTx = prevTx - db.TRANSAKSI.length;
+      const deletedMut = prevMut - db.MUTASI_SALDO.length;
+      logAktivitas(
+        db,
+        user.user_id,
+        'BERSIHKAN_SANTRI_NONAKTIF',
+        'SANTRI',
+        `Menghapus ${nonaktifIds.size} santri nonaktif beserta ${deletedTx} transaksi dan ${deletedMut} mutasi saldonya`,
+        ip
+      );
+      saveDb(db);
+      return { deleted_santri: nonaktifIds.size, deleted_transaksi: deletedTx, deleted_mutasi: deletedMut };
     }
 
     // SALDO
@@ -1039,6 +1119,149 @@ function handleGasAction(action: string, payload: any, ip: string): any {
       logAktivitas(db, user.user_id, 'KOREKSI_SALDO', 'SALDO', `Koreksi ${arah} Rp${nominal} untuk ${santri.nama}. Alasan: ${alasan}`, ip);
       saveDb(db);
       return { transaksi: tx, mutasi };
+    }
+
+    case 'resetSaldoSantri': {
+      requireRole(user, ['SUPER_ADMIN', 'BENDAHARA']);
+      const santriId = String(payload.santri_id || '').trim();
+      const santri = db.SANTRI.find((s) => s.santri_id === santriId);
+      if (!santri) throw new Error('Santri tidak ditemukan.');
+      const alasan = String(payload.alasan || 'Reset saldo santri ke Rp 0').trim();
+
+      const prevTx = db.TRANSAKSI.length;
+      const prevMut = db.MUTASI_SALDO.length;
+      const prevReq = db.PENGAJUAN_PENCAIRAN.length;
+      db.TRANSAKSI = db.TRANSAKSI.filter((t) => t.santri_id !== santriId);
+      db.MUTASI_SALDO = db.MUTASI_SALDO.filter((m) => m.santri_id !== santriId);
+      db.PENGAJUAN_PENCAIRAN = db.PENGAJUAN_PENCAIRAN.filter((r) => r.santri_id !== santriId);
+
+      const deletedTx = prevTx - db.TRANSAKSI.length;
+      const deletedMut = prevMut - db.MUTASI_SALDO.length;
+      const deletedReq = prevReq - db.PENGAJUAN_PENCAIRAN.length;
+
+      logAktivitas(
+        db,
+        user.user_id,
+        'RESET_SALDO_SANTRI',
+        'SALDO',
+        `Mereset saldo ${santri.nama} (${santri.nis}) ke Rp 0 (${deletedTx} transaksi, ${deletedMut} mutasi, ${deletedReq} pengajuan dihapus). Alasan: ${alasan}`,
+        ip
+      );
+      saveDb(db);
+      return { santri_id: santriId, deleted_transaksi: deletedTx, deleted_mutasi: deletedMut, deleted_pengajuan: deletedReq };
+    }
+
+    case 'resetDataKeuangan': {
+      requireRole(user, ['SUPER_ADMIN']);
+      const mode = String(payload.mode || '');
+      const confirmText = String(payload.confirm_text || '').trim().toUpperCase();
+      if (confirmText !== 'RESET') {
+        throw new Error('Konfirmasi tidak valid. Ketik RESET untuk melanjutkan.');
+      }
+
+      if (mode === 'BULAN_INI' || mode === 'PERIODE') {
+        const targetMonth = String(payload.bulan || toISODate(new Date()).substring(0, 7)).trim();
+        if (!/^\d{4}-\d{2}$/.test(targetMonth)) {
+          throw new Error('Format bulan tidak valid. Gunakan format YYYY-MM.');
+        }
+
+        const txIdsToDelete = new Set<string>();
+        const affectedSantriIds = new Set<string>();
+        for (const t of db.TRANSAKSI) {
+          if (toISODate(t.tanggal).substring(0, 7) === targetMonth) {
+            txIdsToDelete.add(t.transaction_id);
+            if (t.santri_id) affectedSantriIds.add(t.santri_id);
+          }
+        }
+
+        for (const sid of affectedSantriIds) {
+          const list = db.MUTASI_SALDO.filter(
+            (m) => m.santri_id === sid && !txIdsToDelete.has(m.transaction_id)
+          ).sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)));
+          let running = 0;
+          for (const m of list) {
+            running = running + Number(m.saldo_masuk || 0) - Number(m.saldo_keluar || 0);
+            if (running < 0) {
+              throw new Error(
+                `Penghapusan transaksi bulan ${targetMonth} ditolak karena akan membuat saldo salah satu santri menjadi negatif.`
+              );
+            }
+          }
+        }
+
+        const prevMut = db.MUTASI_SALDO.length;
+        const prevTx = db.TRANSAKSI.length;
+        const prevReq = db.PENGAJUAN_PENCAIRAN.length;
+
+        db.MUTASI_SALDO = db.MUTASI_SALDO.filter((m) => !txIdsToDelete.has(m.transaction_id));
+        recalculateMutasiForSantri(db, Array.from(affectedSantriIds));
+        db.TRANSAKSI = db.TRANSAKSI.filter((t) => !txIdsToDelete.has(t.transaction_id));
+        db.PENGAJUAN_PENCAIRAN = db.PENGAJUAN_PENCAIRAN.filter(
+          (r) => !(r.transaction_id && txIdsToDelete.has(r.transaction_id)) && toISODate(r.tanggal_pengajuan).substring(0, 7) !== targetMonth
+        );
+
+        const deletedMut = prevMut - db.MUTASI_SALDO.length;
+        const deletedTx = prevTx - db.TRANSAKSI.length;
+        const deletedReq = prevReq - db.PENGAJUAN_PENCAIRAN.length;
+
+        logAktivitas(
+          db,
+          user.user_id,
+          'RESET_PERIODE',
+          'SALDO',
+          `Menghapus transaksi & pemasukan periode ${targetMonth} (${deletedTx} transaksi, ${deletedMut} mutasi, ${deletedReq} pengajuan)`,
+          ip
+        );
+        saveDb(db);
+        return { mode, bulan: targetMonth, deleted_transaksi: deletedTx, deleted_mutasi: deletedMut, deleted_pengajuan: deletedReq };
+      }
+
+      if (mode === 'KEUANGAN_SAJA') {
+        const deletedTx = db.TRANSAKSI.length;
+        const deletedMut = db.MUTASI_SALDO.length;
+        const deletedReq = db.PENGAJUAN_PENCAIRAN.length;
+        db.TRANSAKSI = [];
+        db.MUTASI_SALDO = [];
+        db.PENGAJUAN_PENCAIRAN = [];
+        db.LOG_AKTIVITAS = [];
+        logAktivitas(
+          db,
+          user.user_id,
+          'RESET_KEUANGAN_AWAL',
+          'SISTEM',
+          `Mengosongkan seluruh saldo & riwayat transaksi ke Rp 0 (${deletedTx} transaksi, ${deletedMut} mutasi, ${deletedReq} pengajuan dihapus)`,
+          ip
+        );
+        saveDb(db);
+        return { mode, deleted_transaksi: deletedTx, deleted_mutasi: deletedMut, deleted_pengajuan: deletedReq };
+      }
+
+      if (mode === 'TOTAL_MULAI_AWAL') {
+        const deletedSantri = db.SANTRI.length;
+        const deletedTx = db.TRANSAKSI.length;
+        const deletedMut = db.MUTASI_SALDO.length;
+        const deletedReq = db.PENGAJUAN_PENCAIRAN.length;
+        db.SANTRI = [];
+        db.TRANSAKSI = [];
+        db.MUTASI_SALDO = [];
+        db.PENGAJUAN_PENCAIRAN = [];
+        db.LOG_AKTIVITAS = [];
+        for (const u of db.USERS) {
+          if (u.santri_id) u.santri_id = '';
+        }
+        logAktivitas(
+          db,
+          user.user_id,
+          'RESET_SISTEM_AWAL',
+          'SISTEM',
+          `Reset total dari awal (${deletedSantri} santri, ${deletedTx} transaksi, ${deletedMut} mutasi, ${deletedReq} pengajuan dihapus)`,
+          ip
+        );
+        saveDb(db);
+        return { mode, deleted_santri: deletedSantri, deleted_transaksi: deletedTx, deleted_mutasi: deletedMut, deleted_pengajuan: deletedReq };
+      }
+
+      throw new Error('Mode reset tidak dikenali.');
     }
 
     // SETORAN & TRANSAKSI
@@ -1128,6 +1351,43 @@ function handleGasAction(action: string, payload: any, ip: string): any {
       const tx = getTransaksiEnriched(db, user, {}).find((t) => t.transaction_id === payload.transaction_id);
       if (!tx) throw new Error('Transaksi tidak ditemukan.');
       return tx;
+    }
+
+    case 'deleteTransaksi': {
+      requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA']);
+      const txId = String(payload.transaction_id || '').trim();
+      const txIdx = db.TRANSAKSI.findIndex((t) => t.transaction_id === txId);
+      if (txIdx === -1) throw new Error('Transaksi tidak ditemukan.');
+      const tx = db.TRANSAKSI[txIdx];
+
+      const remainingMut = db.MUTASI_SALDO.filter(
+        (m) => m.transaction_id !== txId && m.santri_id === tx.santri_id
+      ).sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)));
+      let running = 0;
+      for (const m of remainingMut) {
+        running = running + Number(m.saldo_masuk || 0) - Number(m.saldo_keluar || 0);
+        if (running < 0) {
+          throw new Error(
+            'Tidak dapat menghapus setoran ini karena saldo santri setelah pencairan akan menjadi negatif. Hapus transaksi pencairan terkait terlebih dahulu.'
+          );
+        }
+      }
+
+      db.MUTASI_SALDO = db.MUTASI_SALDO.filter((m) => m.transaction_id !== txId);
+      recalculateMutasiForSantri(db, [tx.santri_id]);
+      db.PENGAJUAN_PENCAIRAN = db.PENGAJUAN_PENCAIRAN.filter((r) => r.transaction_id !== txId);
+      db.TRANSAKSI.splice(txIdx, 1);
+
+      logAktivitas(
+        db,
+        user.user_id,
+        'HAPUS_TRANSAKSI',
+        'TRANSAKSI',
+        `Menghapus transaksi ${txId} (${tx.jenis_transaksi} Rp${tx.nominal})`,
+        ip
+      );
+      saveDb(db);
+      return { deleted: true, transaction_id: txId };
     }
 
     // PENCAIRAN

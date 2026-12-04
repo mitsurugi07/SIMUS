@@ -253,6 +253,83 @@ function deleteObjectById(sheetName, idColumn, idValue) {
   return false;
 }
 
+function replaceSheetRows(sheetName, objects) {
+  var sheet = getSheetChecked(sheetName);
+  var headers = SHEET_SCHEMAS[sheetName];
+  var maxRows = sheet.getMaxRows();
+  if (maxRows > 1) {
+    sheet.getRange(2, 1, maxRows - 1, headers.length).clearContent();
+  }
+  if (objects && objects.length > 0) {
+    if (objects.length + 1 > sheet.getMaxRows()) {
+      sheet.insertRowsAfter(sheet.getMaxRows(), (objects.length + 1) - sheet.getMaxRows());
+    }
+    var rows = objects.map(function (obj) {
+      return headers.map(function (h) {
+        return obj[h] !== undefined && obj[h] !== null ? obj[h] : '';
+      });
+    });
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+  return objects ? objects.length : 0;
+}
+
+function deleteObjectsWhere(sheetName, predicateFn) {
+  var rows = sheetToObjects(sheetName);
+  var kept = [];
+  var removedCount = 0;
+  for (var i = 0; i < rows.length; i++) {
+    if (predicateFn(rows[i])) {
+      removedCount += 1;
+    } else {
+      kept.push(rows[i]);
+    }
+  }
+  if (removedCount > 0) {
+    replaceSheetRows(sheetName, kept);
+  }
+  return removedCount;
+}
+
+function clearSheetData(sheetName) {
+  var existing = sheetToObjects(sheetName).length;
+  if (existing > 0) {
+    replaceSheetRows(sheetName, []);
+  }
+  return existing;
+}
+
+function recalculateMutasiForSantriList(santriIds) {
+  if (!santriIds || santriIds.length === 0) return;
+  var idSet = {};
+  santriIds.forEach(function (id) { idSet[id] = true; });
+
+  var allMutasi = sheetToObjects('MUTASI_SALDO');
+  var perSantri = {};
+  allMutasi.forEach(function (m) {
+    if (idSet[m.santri_id]) {
+      if (!perSantri[m.santri_id]) perSantri[m.santri_id] = [];
+      perSantri[m.santri_id].push(m);
+    }
+  });
+
+  Object.keys(perSantri).forEach(function (sid) {
+    var list = perSantri[sid].slice().sort(function (a, b) {
+      return String(a.tanggal).localeCompare(String(b.tanggal));
+    });
+    var running = 0;
+    for (var i = 0; i < list.length; i++) {
+      running = running + Number(list[i].saldo_masuk || 0) - Number(list[i].saldo_keluar || 0);
+      if (running < 0) {
+        throw new Error('Operasi ditolak: saldo santri akan menjadi negatif pada riwayat mutasi. Hapus transaksi pencairan terkait terlebih dahulu.');
+      }
+      list[i].saldo_akhir = running;
+    }
+  });
+
+  replaceSheetRows('MUTASI_SALDO', allMutasi);
+}
+
 function backupDatabaseSnapshot() {
   var snapshot = {};
   Object.keys(SHEET_SCHEMAS).forEach(function (name) {

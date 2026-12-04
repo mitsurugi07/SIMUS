@@ -161,3 +161,119 @@ function createKoreksiSaldo(user, payload) {
   logAktivitas(user.user_id, 'KOREKSI_SALDO', 'SALDO', 'Koreksi ' + arah + ' Rp' + nominal + ' untuk ' + santri.nama + '. Alasan: ' + alasan);
   return { transaksi: tx, mutasi: mutasi };
 }
+
+function resetSaldoSantri(user, payload) {
+  requireRole(user, ['SUPER_ADMIN', 'BENDAHARA']);
+  var santriId = String(payload.santri_id || '').trim();
+  if (!santriId) throw new Error('santri_id wajib diisi.');
+
+  var santri = getSantriById(user, santriId);
+  var alasan = String(payload.alasan || 'Reset saldo santri ke Rp 0').trim();
+
+  var delTx = deleteObjectsWhere('TRANSAKSI', function (t) { return t.santri_id === santriId; });
+  var delMut = deleteObjectsWhere('MUTASI_SALDO', function (m) { return m.santri_id === santriId; });
+  var delReq = deleteObjectsWhere('PENGAJUAN_PENCAIRAN', function (r) { return r.santri_id === santriId; });
+
+  logAktivitas(
+    user.user_id,
+    'RESET_SALDO_SANTRI',
+    'SALDO',
+    'Mereset saldo ' + santri.nama + ' (' + santri.nis + ') ke Rp 0 (dihapus ' + delTx + ' transaksi, ' + delMut + ' mutasi, ' + delReq + ' pengajuan). Alasan: ' + alasan
+  );
+  return { santri_id: santriId, deleted_transaksi: delTx, deleted_mutasi: delMut, deleted_pengajuan: delReq };
+}
+
+function resetDataKeuangan(user, payload) {
+  requireRole(user, ['SUPER_ADMIN']);
+  var mode = String(payload.mode || '');
+  var confirmText = String(payload.confirm_text || '').trim().toUpperCase();
+  if (confirmText !== 'RESET') {
+    throw new Error('Konfirmasi tidak valid. Ketik RESET untuk melanjutkan.');
+  }
+
+  if (mode === 'BULAN_INI' || mode === 'PERIODE') {
+    var targetMonth = String(payload.bulan || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM')).trim();
+    if (!/^\d{4}-\d{2}$/.test(targetMonth)) {
+      throw new Error('Format bulan tidak valid. Gunakan format YYYY-MM.');
+    }
+
+    var allTx = sheetToObjects('TRANSAKSI');
+    var txIdsToDelete = {};
+    var affectedSantriMap = {};
+    allTx.forEach(function (t) {
+      if (toISODate(t.tanggal).substring(0, 7) === targetMonth) {
+        txIdsToDelete[t.transaction_id] = true;
+        if (t.santri_id) affectedSantriMap[t.santri_id] = true;
+      }
+    });
+
+    // Validasi bahwa penghapusan periode ini tidak membuat saldo santri negatif
+    var affectedIds = Object.keys(affectedSantriMap);
+    var allMut = sheetToObjects('MUTASI_SALDO');
+    affectedIds.forEach(function (sid) {
+      var list = allMut.filter(function (m) {
+        return m.santri_id === sid && !txIdsToDelete[m.transaction_id];
+      }).sort(function (a, b) {
+        return String(a.tanggal).localeCompare(String(b.tanggal));
+      });
+      var running = 0;
+      for (var i = 0; i < list.length; i++) {
+        running = running + Number(list[i].saldo_masuk || 0) - Number(list[i].saldo_keluar || 0);
+        if (running < 0) {
+          throw new Error('Penghapusan transaksi bulan ' + targetMonth + ' ditolak karena akan membuat saldo salah satu santri menjadi negatif.');
+        }
+      }
+    });
+
+    var delMut = deleteObjectsWhere('MUTASI_SALDO', function (m) { return Boolean(txIdsToDelete[m.transaction_id]); });
+    recalculateMutasiForSantriList(affectedIds);
+    var delTx = deleteObjectsWhere('TRANSAKSI', function (t) { return Boolean(txIdsToDelete[t.transaction_id]); });
+    var delReq = deleteObjectsWhere('PENGAJUAN_PENCAIRAN', function (r) {
+      return (r.transaction_id && txIdsToDelete[r.transaction_id]) || toISODate(r.tanggal_pengajuan).substring(0, 7) === targetMonth;
+    });
+
+    logAktivitas(
+      user.user_id,
+      'RESET_PERIODE',
+      'SALDO',
+      'Menghapus data transaksi & pemasukan periode ' + targetMonth + ' (' + delTx + ' transaksi, ' + delMut + ' mutasi, ' + delReq + ' pengajuan)'
+    );
+    return { mode: mode, bulan: targetMonth, deleted_transaksi: delTx, deleted_mutasi: delMut, deleted_pengajuan: delReq };
+  }
+
+  if (mode === 'KEUANGAN_SAJA') {
+    var txCount = clearSheetData('TRANSAKSI');
+    var mutCount = clearSheetData('MUTASI_SALDO');
+    var reqCount = clearSheetData('PENGAJUAN_PENCAIRAN');
+    clearSheetData('LOG_AKTIVITAS');
+    logAktivitas(
+      user.user_id,
+      'RESET_KEUANGAN_AWAL',
+      'SISTEM',
+      'Mengosongkan seluruh saldo & riwayat transaksi ke Rp 0 (' + txCount + ' transaksi, ' + mutCount + ' mutasi, ' + reqCount + ' pengajuan dihapus)'
+    );
+    return { mode: mode, deleted_transaksi: txCount, deleted_mutasi: mutCount, deleted_pengajuan: reqCount };
+  }
+
+  if (mode === 'TOTAL_MULAI_AWAL') {
+    var santriCount = clearSheetData('SANTRI');
+    var totalTx = clearSheetData('TRANSAKSI');
+    var totalMut = clearSheetData('MUTASI_SALDO');
+    var totalReq = clearSheetData('PENGAJUAN_PENCAIRAN');
+    sheetToObjects('USERS').forEach(function (u) {
+      if (u.santri_id) {
+        updateObjectById('USERS', 'user_id', u.user_id, { santri_id: '' });
+      }
+    });
+    clearSheetData('LOG_AKTIVITAS');
+    logAktivitas(
+      user.user_id,
+      'RESET_SISTEM_AWAL',
+      'SISTEM',
+      'Reset total dari awal (' + santriCount + ' santri, ' + totalTx + ' transaksi, ' + totalMut + ' mutasi, ' + totalReq + ' pengajuan dihapus)'
+    );
+    return { mode: mode, deleted_santri: santriCount, deleted_transaksi: totalTx, deleted_mutasi: totalMut, deleted_pengajuan: totalReq };
+  }
+
+  throw new Error('Mode reset tidak dikenali.');
+}

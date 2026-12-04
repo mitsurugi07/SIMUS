@@ -124,13 +124,64 @@ function deactivateSantri(user, payload) {
 function deleteSantri(user, payload) {
   requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN']);
   var santriId = String(payload.santri_id || '');
+  var force = payload.force === true || payload.force === 'true';
+  var target = sheetToObjects('SANTRI').filter(function (s) { return s.santri_id === santriId; })[0];
+  if (!target) throw new Error('Santri tidak ditemukan.');
+
   var txs = sheetToObjects('TRANSAKSI').filter(function (t) { return t.santri_id === santriId; });
   var reqs = sheetToObjects('PENGAJUAN_PENCAIRAN').filter(function (r) { return r.santri_id === santriId; });
-  if (txs.length > 0 || reqs.length > 0) {
-    throw new Error('Santri yang sudah memiliki riwayat transaksi atau pengajuan tidak dapat dihapus. Gunakan fitur Nonaktifkan.');
+  var muts = sheetToObjects('MUTASI_SALDO').filter(function (m) { return m.santri_id === santriId; });
+
+  if (!force && (txs.length > 0 || reqs.length > 0 || muts.length > 0)) {
+    throw new Error('Santri ini memiliki riwayat transaksi atau saldo. Konfirmasi penghapusan paksa untuk menghapus santri beserta seluruh saldo dan riwayat transaksinya.');
   }
+
+  if (force) {
+    deleteObjectsWhere('TRANSAKSI', function (t) { return t.santri_id === santriId; });
+    deleteObjectsWhere('MUTASI_SALDO', function (m) { return m.santri_id === santriId; });
+    deleteObjectsWhere('PENGAJUAN_PENCAIRAN', function (r) { return r.santri_id === santriId; });
+    sheetToObjects('USERS').forEach(function (u) {
+      if (u.santri_id === santriId) {
+        updateObjectById('USERS', 'user_id', u.user_id, { santri_id: '', status: 'Nonaktif' });
+      }
+    });
+  }
+
   var removed = deleteObjectById('SANTRI', 'santri_id', santriId);
   if (!removed) throw new Error('Santri tidak ditemukan.');
-  logAktivitas(user.user_id, 'HAPUS_SANTRI', 'SANTRI', 'Menghapus data santri ' + santriId);
-  return { deleted: true, santri_id: santriId };
+  logAktivitas(
+    user.user_id,
+    force ? 'HAPUS_SANTRI_PAKSA' : 'HAPUS_SANTRI',
+    'SANTRI',
+    'Menghapus santri ' + target.nama + ' (' + target.nis + ')' + (force ? ' beserta ' + txs.length + ' transaksi & mutasi saldonya' : '')
+  );
+  return { deleted: true, santri_id: santriId, force: force };
+}
+
+function cleanupNonaktifSantri(user) {
+  requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN']);
+  var nonaktif = sheetToObjects('SANTRI').filter(function (s) { return s.status === 'Nonaktif'; });
+  if (nonaktif.length === 0) {
+    return { deleted_santri: 0, deleted_transaksi: 0, deleted_mutasi: 0 };
+  }
+  var idMap = {};
+  nonaktif.forEach(function (s) { idMap[s.santri_id] = true; });
+
+  var delTx = deleteObjectsWhere('TRANSAKSI', function (t) { return Boolean(idMap[t.santri_id]); });
+  var delMut = deleteObjectsWhere('MUTASI_SALDO', function (m) { return Boolean(idMap[m.santri_id]); });
+  deleteObjectsWhere('PENGAJUAN_PENCAIRAN', function (r) { return Boolean(idMap[r.santri_id]); });
+  sheetToObjects('USERS').forEach(function (u) {
+    if (u.santri_id && idMap[u.santri_id]) {
+      updateObjectById('USERS', 'user_id', u.user_id, { santri_id: '', status: 'Nonaktif' });
+    }
+  });
+  var delSantri = deleteObjectsWhere('SANTRI', function (s) { return Boolean(idMap[s.santri_id]); });
+
+  logAktivitas(
+    user.user_id,
+    'BERSIHKAN_SANTRI_NONAKTIF',
+    'SANTRI',
+    'Menghapus ' + delSantri + ' santri nonaktif beserta ' + delTx + ' transaksi dan ' + delMut + ' mutasi saldonya'
+  );
+  return { deleted_santri: delSantri, deleted_transaksi: delTx, deleted_mutasi: delMut };
 }

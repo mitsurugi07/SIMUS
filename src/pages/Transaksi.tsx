@@ -1,17 +1,21 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Download, Printer, Search } from 'lucide-react';
+import { Download, Printer, Search, Trash2, CalendarX2 } from 'lucide-react';
 import { transaksiService } from '../services/transaksiService';
 import { santriService } from '../services/santriService';
 import { Santri, Transaksi } from '../types';
 import { exportToCSV, formatDateID, formatIDR } from '../utils/format';
 import { usePermissions } from '../hooks/usePermissions';
+import { useNotification } from '../contexts/NotificationContext';
 import { DataTable, ColumnDef } from '../components/tables/DataTable';
 import { StatusLabel } from '../components/ui/StatusLabel';
 import { ReceiptModal } from '../components/ui/ReceiptModal';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { ResetDataModal } from '../components/saldo/ResetDataModal';
 import { EmptyState, ErrorState, TableSkeleton } from '../components/ui/StateViews';
 
 export default function TransaksiPage() {
   const perms = usePermissions();
+  const { notify } = useNotification();
   const [items, setItems] = useState<Transaksi[]>([]);
   const [santriList, setSantriList] = useState<Santri[]>([]);
   const [loading, setLoading] = useState(true);
@@ -24,6 +28,9 @@ export default function TransaksiPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [receiptTx, setReceiptTx] = useState<Transaksi | null>(null);
+  const [deletingTx, setDeletingTx] = useState<Transaksi | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -71,6 +78,25 @@ export default function TransaksiPage() {
         t.status,
       ])
     );
+  };
+
+  const handleDeleteTx = async () => {
+    if (!deletingTx) return;
+    setDeleteLoading(true);
+    try {
+      await transaksiService.deleteTransaksi(deletingTx.transaction_id);
+      notify(
+        'Transaksi Dihapus',
+        `Transaksi ${deletingTx.transaction_id} dihapus dan saldo santri dihitung ulang.`,
+        'success'
+      );
+      setDeletingTx(null);
+      await loadData();
+    } catch (err: any) {
+      notify('Tidak Dapat Menghapus', err.message, 'error');
+    } finally {
+      setDeleteLoading(false);
+    }
   };
 
   const columns: ColumnDef<Transaksi>[] = [
@@ -152,17 +178,29 @@ export default function TransaksiPage() {
     },
     {
       key: 'cetak',
-      header: 'Bukti',
+      header: 'Aksi',
       align: 'right',
       render: (t) => (
-        <button
-          type="button"
-          onClick={() => setReceiptTx(t)}
-          className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-          title="Cetak Bukti Transaksi"
-        >
-          <Printer className="w-4 h-4" />
-        </button>
+        <div className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setReceiptTx(t)}
+            className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+            title="Cetak Bukti Transaksi"
+          >
+            <Printer className="w-4 h-4" />
+          </button>
+          {perms.canDeleteTransaksi && (
+            <button
+              type="button"
+              onClick={() => setDeletingTx(t)}
+              className="p-1.5 rounded-md text-slate-500 hover:text-red-700 hover:bg-red-50"
+              title="Hapus Transaksi & Mutasi Terkait"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       ),
     },
   ];
@@ -176,7 +214,17 @@ export default function TransaksiPage() {
             Daftar seluruh transaksi uang saku beserta filter, ekspor CSV, dan cetak bukti PDF.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {perms.canResetData && (
+            <button
+              type="button"
+              onClick={() => setResetModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100"
+            >
+              <CalendarX2 className="w-4 h-4" />
+              <span>Hapus Bulan Ini / Reset</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCSV}
@@ -274,6 +322,28 @@ export default function TransaksiPage() {
       )}
 
       <ReceiptModal transaksi={receiptTx} onClose={() => setReceiptTx(null)} />
+
+      <ConfirmModal
+        open={Boolean(deletingTx)}
+        title="Hapus Transaksi Permanen"
+        message={
+          deletingTx
+            ? `Hapus transaksi ${deletingTx.transaction_id} (${deletingTx.jenis_transaksi} sebesar ${formatIDR(deletingTx.nominal)} untuk ${deletingTx.nama_santri})? Mutasi saldo terkait akan dihapus dan saldo santri dihitung ulang otomatis.`
+            : ''
+        }
+        confirmLabel="Hapus Transaksi"
+        variant="danger"
+        loading={deleteLoading}
+        onConfirm={handleDeleteTx}
+        onCancel={() => setDeletingTx(null)}
+      />
+
+      <ResetDataModal
+        open={resetModalOpen}
+        initialMode="PERIODE"
+        onClose={() => setResetModalOpen(false)}
+        onCompleted={loadData}
+      />
     </div>
   );
 }

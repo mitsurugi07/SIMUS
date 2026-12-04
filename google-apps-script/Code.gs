@@ -40,10 +40,11 @@ function doPost(e) {
 
     // Mutating financial endpoints acquire ScriptLock to guarantee balance consistency
     var mutatingActions = [
-      'createSantri', 'updateSantri', 'deactivateSantri', 'deleteSantri',
-      'createSetoran', 'verifySetoran', 'rejectSetoran',
+      'createSantri', 'updateSantri', 'deactivateSantri', 'deleteSantri', 'cleanupNonaktifSantri',
+      'createSetoran', 'verifySetoran', 'rejectSetoran', 'deleteTransaksi',
       'createPencairan', 'approvePencairan', 'rejectPencairan', 'completePencairan',
-      'createKoreksiSaldo', 'createUser', 'updateUser', 'updateOwnProfile', 'deactivateUser',
+      'createKoreksiSaldo', 'resetSaldoSantri', 'resetDataKeuangan',
+      'createUser', 'updateUser', 'updateOwnProfile', 'deactivateUser',
       'updatePengaturan', 'saveKategori'
     ];
     if (mutatingActions.indexOf(action) !== -1) {
@@ -91,12 +92,15 @@ function routeAction(action, user, payload, token) {
     case 'updateSantri': return updateSantri(user, payload);
     case 'deactivateSantri': return deactivateSantri(user, payload);
     case 'deleteSantri': return deleteSantri(user, payload);
+    case 'cleanupNonaktifSantri': return cleanupNonaktifSantri(user);
 
     // SALDO
     case 'getSaldo': return getSaldo(user);
     case 'getSaldoBySantri': return getSaldoBySantri(user, payload.santri_id);
     case 'getMutasiSaldo': return getMutasiSaldo(user, payload);
     case 'createKoreksiSaldo': return createKoreksiSaldo(user, payload);
+    case 'resetSaldoSantri': return resetSaldoSantri(user, payload);
+    case 'resetDataKeuangan': return resetDataKeuangan(user, payload);
 
     // TRANSAKSI & SETORAN
     case 'createSetoran': return createSetoran(user, payload);
@@ -104,6 +108,7 @@ function routeAction(action, user, payload, token) {
     case 'rejectSetoran': return rejectSetoran(user, payload);
     case 'getTransaksi': return getTransaksi(user, payload);
     case 'getTransaksiById': return getTransaksiById(user, payload.transaction_id);
+    case 'deleteTransaksi': return deleteTransaksi(user, payload);
 
     // PENCAIRAN
     case 'getPencairan': return getPencairan(user, payload);

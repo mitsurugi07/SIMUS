@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Save, Download, Plus, Ban, CheckCircle2, Link2, X, Upload, RotateCcw, Pencil } from 'lucide-react';
+import { Save, Download, Plus, Ban, CheckCircle2, Link2, X, Upload, RotateCcw, Pencil, Trash2, CalendarX2, UserX } from 'lucide-react';
 import { laporanService } from '../services/laporanService';
 import { authService } from '../services/authService';
 import { santriService } from '../services/santriService';
@@ -14,6 +14,7 @@ import { ErrorState, TableSkeleton } from '../components/ui/StateViews';
 import { LogoPondok } from '../components/ui/LogoPondok';
 import { SocialMediaLinks } from '../components/ui/SocialMediaLinks';
 import { UserAvatar } from '../components/ui/UserAvatar';
+import { ResetDataModal } from '../components/saldo/ResetDataModal';
 
 export default function Pengaturan() {
   const { user: currentUser, refreshUser, refreshSettings } = useAuth();
@@ -50,6 +51,10 @@ export default function Pengaturan() {
   // API config
   const [gasUrl, setGasUrl] = useState(getStoredGasUrl());
   const [testingApi, setTestingApi] = useState(false);
+
+  // Reset modal
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetInitialMode, setResetInitialMode] = useState<'PERIODE' | 'SANTRI_NONAKTIF' | 'KEUANGAN_SAJA' | 'TOTAL_MULAI_AWAL'>('KEUANGAN_SAJA');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -538,6 +543,85 @@ export default function Pengaturan() {
         </form>
       )}
 
+      {tab === 'umum' && (
+        <div className="bg-white border border-red-200 rounded-xl p-6 max-w-3xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Reset &amp; Mulai Data Saldo dari Awal</h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Hapus pemasukan bulan ini, bersihkan santri nonaktif beserta saldonya, atau kosongkan seluruh data keuangan untuk memulai periode baru.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleBackupDatabase}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 shrink-0 self-start"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh Backup Dulu</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setResetInitialMode('PERIODE');
+                setResetModalOpen(true);
+              }}
+              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50/40 text-left transition-colors"
+            >
+              <CalendarX2 className="w-5 h-5 text-red-600 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-slate-900">Hapus Pemasukan Bulan Ini</p>
+                <p className="text-[11px] text-slate-500">Hapus transaksi pada bulan tertentu</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResetInitialMode('SANTRI_NONAKTIF');
+                setResetModalOpen(true);
+              }}
+              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50/40 text-left transition-colors"
+            >
+              <UserX className="w-5 h-5 text-red-600 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-slate-900">Hapus Semua Santri Nonaktif</p>
+                <p className="text-[11px] text-slate-500">Hapus santri nonaktif beserta saldonya</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResetInitialMode('KEUANGAN_SAJA');
+                setResetModalOpen(true);
+              }}
+              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50/40 text-left transition-colors"
+            >
+              <RotateCcw className="w-5 h-5 text-red-600 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-slate-900">Mulai Saldo dari Rp 0</p>
+                <p className="text-[11px] text-slate-500">Kosongkan transaksi, data santri tetap aman</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResetInitialMode('TOTAL_MULAI_AWAL');
+                setResetModalOpen(true);
+              }}
+              className="flex items-center gap-3 p-3 rounded-lg border border-red-200 bg-red-50/40 hover:bg-red-50 text-left transition-colors"
+            >
+              <Trash2 className="w-5 h-5 text-red-700 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-red-900">Reset Total Sistem</p>
+                <p className="text-[11px] text-red-700">Kosongkan santri &amp; seluruh keuangan</p>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
       {tab === 'pengguna' && (
         <div className="space-y-4">
           <div className="flex justify-end">
@@ -830,6 +914,12 @@ export default function Pengaturan() {
           </form>
         </div>
       )}
+      <ResetDataModal
+        open={resetModalOpen}
+        initialMode={resetInitialMode}
+        onClose={() => setResetModalOpen(false)}
+        onCompleted={loadAll}
+      />
     </div>
   );
 }

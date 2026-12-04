@@ -56,4 +56,7 @@ export const transaksiService = {
     bukti_filename?: string;
     bukti_mime?: string;
   }) => callApi<{ request: PengajuanPencairan; transaksi: Transaksi }>('completePencairan', payload),
+
+  deleteTransaksi: (transaction_id: string) =>
+    callApi<{ deleted: boolean; transaction_id: string }>('deleteTransaksi', { transaction_id }),
 };

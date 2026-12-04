@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const DEFAULT_LOGO_URL = '/assets/aistudio/logo_hitam_albirru_2bb7d91c.jpeg';
+const DEFAULT_LOGO_URL = '/logo_hitam_albirru_2bb7d91c.jpeg';
 
 interface LogoPondokProps {
   logoUrl?: string;

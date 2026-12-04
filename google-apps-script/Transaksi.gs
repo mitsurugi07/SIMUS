@@ -178,3 +178,40 @@ function getTransaksiById(user, transactionId) {
   if (!found) throw new Error('Transaksi tidak ditemukan atau Anda tidak memiliki akses.');
   return found;
 }
+
+function deleteTransaksi(user, payload) {
+  requireRole(user, ['SUPER_ADMIN', 'ADMIN_KEUANGAN', 'BENDAHARA']);
+  var txId = String(payload.transaction_id || '').trim();
+  if (!txId) throw new Error('transaction_id wajib disertakan.');
+
+  var allTx = sheetToObjects('TRANSAKSI');
+  var tx = allTx.filter(function (t) { return t.transaction_id === txId; })[0];
+  if (!tx) throw new Error('Transaksi tidak ditemukan.');
+
+  // Validasi mutasi tersisa agar saldo santri tidak pernah menjadi negatif
+  var remainingMutasi = sheetToObjects('MUTASI_SALDO').filter(function (m) {
+    return m.transaction_id !== txId && m.santri_id === tx.santri_id;
+  }).sort(function (a, b) {
+    return String(a.tanggal).localeCompare(String(b.tanggal));
+  });
+  var running = 0;
+  for (var i = 0; i < remainingMutasi.length; i++) {
+    running = running + Number(remainingMutasi[i].saldo_masuk || 0) - Number(remainingMutasi[i].saldo_keluar || 0);
+    if (running < 0) {
+      throw new Error('Tidak dapat menghapus setoran ini karena saldo santri setelah pencairan akan menjadi negatif. Hapus transaksi pencairan terkait terlebih dahulu.');
+    }
+  }
+
+  deleteObjectsWhere('MUTASI_SALDO', function (m) { return m.transaction_id === txId; });
+  recalculateMutasiForSantriList([tx.santri_id]);
+  deleteObjectsWhere('PENGAJUAN_PENCAIRAN', function (r) { return r.transaction_id === txId; });
+  deleteObjectById('TRANSAKSI', 'transaction_id', txId);
+
+  logAktivitas(
+    user.user_id,
+    'HAPUS_TRANSAKSI',
+    'TRANSAKSI',
+    'Menghapus transaksi ' + txId + ' (' + tx.jenis_transaksi + ' Rp' + tx.nominal + ')'
+  );
+  return { deleted: true, transaction_id: txId };
+}
