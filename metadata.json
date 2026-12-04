@@ -1,0 +1,6 @@
+{
+  "name": "SIMUS — Sistem Manajemen Uang Saku Santri",
+  "description": "Sistem manajemen keuangan uang saku santri berbasis Google Sheets & Google Apps Script REST API untuk pondok pesantren.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
